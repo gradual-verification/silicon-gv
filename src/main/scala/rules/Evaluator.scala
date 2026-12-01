@@ -1835,7 +1835,13 @@ object evaluator extends EvaluationRules {
                 val toAssert = IsPositive(totalPermissions.replace(`?r`, tRcvr))
                 v1.decider.assert(toAssert) {
                   case false =>
-                    quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    if(s1.isImprecise && s1.generateChecks) {
+                      quant_runtime_check(s1, fa, tRcvr, eRcvr, newFa, pve, v1)(Q)
+                    } else if(s1.isImprecise) {
+                      quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    } else {
+                      createFailure(pve dueTo InsufficientPermission(fa), v1, s1, toAssert, Option.when(withExp)(perms.IsPositive(ast.CurrentPerm(fa)())()))
+                    }
                   case true =>
                     val fvfLookup = Lookup(fa.field.name, fvfDef.sm, tRcvr)
                     val fr1 = s1.functionRecorder.recordSnapshot(fa, v1.decider.pcs.branchConditions, fvfLookup).recordFvfAndDomain(fvfDef)
@@ -1865,7 +1871,13 @@ object evaluator extends EvaluationRules {
                   }
                 v1.decider.assert(permCheck) {
                   case false =>
-                    quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    if(s1.isImprecise && s1.generateChecks) {
+                      quant_runtime_check(s1, fa, tRcvr, eRcvr, newFa, pve, v1)(Q)
+                    } else if(s1.isImprecise) {
+                      quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    } else {
+                      createFailure(pve dueTo InsufficientPermission(fa), v1, s1, permCheck, permCheckExp)
+                    }
                   case true =>
                     val smLookup = Lookup(fa.field.name, relevantChunks.head.fvf, tRcvr)
                     val fr2 =
@@ -1897,7 +1909,13 @@ object evaluator extends EvaluationRules {
                   }
                 v1.decider.assert(permCheck) {
                   case false =>
-                    quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    if(s1.isImprecise && s1.generateChecks) {
+                      quant_runtime_check(s1, fa, tRcvr, eRcvr, newFa, pve, v1)(Q)
+                    } else if(s1.isImprecise) {
+                      quant_fa_check_oh(s1, fa, tRcvr, eRcvr, newFa, debugHeapName, pve, v1)(Q)
+                    } else {
+                      createFailure(pve dueTo InsufficientPermission(fa), v1, s1, permCheck, permCheckExp)
+                    }
                   case true =>
                     val smLookup = Lookup(fa.field.name, smDef1.sm, tRcvr)
                     val fr2 =
@@ -3192,7 +3210,6 @@ object evaluator extends EvaluationRules {
     }
     val s1 = s.copy(g = s.g + gVars,
                     oldStore = oldStoreGvars,
-                    oldHeaps = s.oldHeaps + (Verifier.PRE_HEAP_LABEL -> Heap()) + (Verifier.PRE_OPTHEAP_LABEL -> Heap()), 
                     quantifiedVariables = varPairs ++ s.quantifiedVariables,
                     recordPossibleTriggers = true,
                     possibleTriggers = Map.empty) // TODO: Why reset possibleTriggers if they are merged with s.possibleTriggers later anyway?

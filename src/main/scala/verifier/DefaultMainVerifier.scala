@@ -307,7 +307,6 @@ class DefaultMainVerifier(config: Config,
       val debugger = new SiliconDebugger(verificationResults, identifierFactory, reporter, FrontendStateCache.resolver, FrontendStateCache.pprogram, FrontendStateCache.translator, this)
       debugger.startDebugger()
     }
-
     verificationResults
   }
 
