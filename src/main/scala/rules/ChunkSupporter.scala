@@ -249,6 +249,9 @@ object chunkSupporter extends ChunkSupportRules {
               if ((id != c.id) || (!statusCheckgv)){ // if proven not equal, then continue to add to heap 
                 currHeap + c
               }
+              else if (v.decider.check(permDiff === NoPerm, 0)) {
+                currHeap + c
+              }
               else if (v.decider.check(PermLess(permDiff, c.perm), Verifier.config.checkTimeout())) { // if perm < c.perm, then add to heap with diff
                 /*
                 As long as there are only chunks with permission epsilon inside the heap, we do not need an isPre flag 
