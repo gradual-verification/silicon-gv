@@ -152,6 +152,19 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
       // TODO: Add more permission terms when necessary
       case terms.NoPerm => Some(ast.NoPerm()())
       case terms.FullPerm => Some(ast.FullPerm()())
+
+      // Translator needs to support turning 
+      // silicon fraction representation back 
+      // into gvc0 fractions
+      case terms.FractionPermLiteral(r) =>
+        val num = ast.IntLit(r.numerator)()
+        val den = ast.IntLit(r.denominator)()
+        Some(ast.FractionalPerm(num, den)())
+      case terms.FractionPerm(t0, t1) =>
+        (translate(t0), translate(t1)) match {
+          case (Some(e1), Some(e2)) => Some(ast.FractionalPerm(e1, e2)())
+          case _                    => None
+        }
       case terms.PermLess(t0, t1) => 
         (translate(t0), translate(t1)) match {
           case (Some(e1), Some(e2)) => Some(ast.PermLtCmp(e1, e2)())

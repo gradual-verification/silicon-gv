@@ -779,9 +779,16 @@ object consumer extends ConsumptionRules {
                               case Some(expr) => expr
                             })
 
+                          val translatedPerm: Option[ast.Exp] =
+                            // turn a silicon fraction into a Viper expression
+                            new Translator(s5.copy(g = g), v4.decider.pcs).translate(tPerm) match {
+                              case None => sys.error("Error translating! Exiting safely.")
+                              case some => some
+                            }
+
                           if (s5.generateChecks) {
                             runtimeChecks.addChecks(runtimeCheckAstNode,
-                              ast.FieldAccessPredicate(ast.FieldAccess(translatedArgs.head, resource.asInstanceOf[ast.Field])(), perm0)(),
+                              ast.FieldAccessPredicate(ast.FieldAccess(translatedArgs.head, resource.asInstanceOf[ast.Field])(), translatedPerm)(),
                               viper.silicon.utils.zip3(v4.decider.pcs.branchConditionsSemanticAstNodes,
                                 v4.decider.pcs.branchConditionsAstNodes,
                                 v.decider.pcs.branchConditionsOrigins).map(bc => BranchCond(bc._1, bc._2, bc._3)),
