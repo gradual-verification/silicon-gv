@@ -62,6 +62,10 @@ object TermDifference {
     case terms.SortWrapper(t, sort) => terms.SortWrapper(visitor(expansionPhase, excludedTerms, t), sort)
     case terms.App(_, _) if excludedTerms.contains("App") => expansionPhase(term)
     case terms.App(applicable, args) => terms.App(applicable, args.map(arg => visitor(expansionPhase, excludedTerms, arg)))
+    case terms.ArrayAt(_, _) if excludedTerms.contains("ArrayAt") => expansionPhase(term)
+    case terms.ArrayAt(t0, t1) => terms.ArrayAt(visitor(expansionPhase, excludedTerms, t0), visitor(expansionPhase, excludedTerms, t1))
+    case terms.Lookup(_, _, _) if excludedTerms.contains("Lookup") => expansionPhase(term)
+    case terms.Lookup(a, b, t0) => terms.Lookup(a, b, visitor(expansionPhase, excludedTerms, t0))
     case q: terms.Quantification if excludedTerms.contains("Quantification") => expansionPhase(q)
     case q: terms.Quantification => q
     case _ => term

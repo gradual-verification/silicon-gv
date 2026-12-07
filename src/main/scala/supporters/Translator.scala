@@ -117,6 +117,7 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case (Some(e1), Some(e2), Some(e3)) => Some(ast.CondExp(e1, e2, e3)())
           case _                              => None
         }
+//<<<<<<< HEAD
       case v @ terms.Var(name, sort, b0) =>
         boundVars.get(v) match {
           case some @ Some(_) => some
@@ -132,6 +133,36 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
               case _ => selectShortestField(variableResolver(terms.Var(name, sort, b0)))
             }
         }
+//=======
+      case terms.ArrayAt(t0, t1) =>
+        (translate(t0), translate(t1)) match {
+          case (Some(e1), Some(e2)) => Some(ast.ArrayIndex(e1, e2)())
+          case _                    => None
+        }
+      case terms.ArrayLength(t0) =>
+        translate(t0) match {
+          case Some(e1) => Some(ast.ArrayLength(e1)())
+          case _        => None
+        }
+      case terms.Lookup(field, _, t0) =>
+        translate(t0) match {
+          case Some(e0) => Some(ast.FieldAccess(e0, ast.Field(field, sortToType(t.sort))())())
+          case _ => None
+        }
+/*      case terms.Var(name, sort, b0) =>
+        sort match {
+          case terms.sorts.Snap => {
+            println(
+              "WARNING: We encountered a snapshot variable, but this should not"
+                + "happen! Returning None"
+            )
+            None
+          }
+          case _ => {
+            selectShortestField(variableResolver(terms.Var(name, sort, b0)))
+          }
+>>>>>>> array-impl
+        }*/
       case terms.SortWrapper(t, sort) => 
         Some(variableResolver(terms.SortWrapper(t, sort))(0))
       // how do we deal with snapshots? we need not {
@@ -215,6 +246,17 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
     }
   }
 
+  private def sortToType(sort: terms.Sort): ast.Type = {
+    sort match {
+      case terms.sorts.Int => ast.Int
+      case terms.sorts.Bool => ast.Bool
+      case terms.sorts.Ref => ast.Ref
+      case terms.sorts.Perm => ast.Perm
+      case terms.sorts.Array(s) => ast.ArrayType(sortToType(s))
+      case _ => sys.error(s"Unable to match type for sort ${sort}!")
+    }
+  }
+
   private def resolveType(variable: terms.Term): ast.Type = {
     variable match {
       case terms.Var(_, terms.sorts.Int, _) |
@@ -229,6 +271,10 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
       case terms.Var(_, terms.sorts.Perm, _) |
           terms.SortWrapper(_, terms.sorts.Perm) =>
         ast.Perm
+      case terms.Var(_, terms.sorts.Array(s), _) => 
+        ast.ArrayType(sortToType(s))
+      case terms.SortWrapper(_, terms.sorts.Array(s)) =>
+        ast.ArrayType(sortToType(s))
       case _ => sys.error(s"Unable to match type for ${variable}!")
     }
   }

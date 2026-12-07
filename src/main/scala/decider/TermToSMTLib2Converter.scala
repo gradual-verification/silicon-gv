@@ -45,6 +45,7 @@ class TermToSMTLib2Converter
     case sorts.Ref => "$Ref"
     case sorts.Map(keySort, valueSort) => text("Map") <> "<" <> doRender(keySort, true) <> "~_" <> doRender(valueSort, true) <> ">"
     case sorts.Seq(elementSort) => text("Seq<") <> doRender(elementSort, true) <> ">"
+    case sorts.Array(elementSort) => text("Array<") <> doRender(elementSort, true) <> ">"
     case sorts.Set(elementSort) => text("Set<") <> doRender(elementSort, true) <> ">"
     case sorts.Multiset(elementSort) => text("Multiset<") <> doRender(elementSort, true) <> ">"
     case sorts.UserSort(id) => render(id)
@@ -227,6 +228,13 @@ class TermToSMTLib2Converter
     case bop: SeqIn => renderBinaryOp("Seq_contains", bop)
     case bop: SeqInTrigger => renderBinaryOp("Seq_contains_trigger", bop)
     case SeqUpdate(t0, t1, t2) => renderNAryOp("Seq_update", t0, t1, t2)
+
+    /* Arrays */
+   
+    case uop: ArrayLength => renderUnaryOp("Array_length", uop)
+    case bop: ArrayAt => renderBinaryOp("Array_index", bop)
+    case ArrayUpdate(t0, t1, t2) => renderNAryOp("Array_update", t0, t1, t2)
+    
 
     /* Sets */
 

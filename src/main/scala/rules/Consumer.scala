@@ -268,7 +268,7 @@ object consumer extends ConsumptionRules {
     v.logger.debug("h = " + v.stateFormatter.format(h))
     if (s.reserveHeaps.nonEmpty)
       v.logger.debug("hR = " + s.reserveHeaps.map(v.stateFormatter.format).mkString("", ",\n     ", ""))
-    
+   
     val consumed = a match {
 
 /*
@@ -355,18 +355,18 @@ object consumer extends ConsumptionRules {
        *       and producer. Try to unify the code.
        */
 
-/*
+
       case QuantifiedPermissionAssertion(forall, cond, acc: ast.FieldAccessPredicate) =>
         val field = acc.loc.field
         val qid = BasicChunkIdentifier(acc.loc.field.name)
         val optTrigger =
           if (forall.triggers.isEmpty) None
           else Some(forall.triggers)
-
         evalQuantified(s, Forall, forall.variables, Seq(cond), Seq(acc.perm, acc.loc.rcv), optTrigger, qid.name, pve, v) {
           case (s1, qvars, qvarExps, Seq(tCond), condNew, Some((Seq(tPerm, tRcvr), permRcvrOpt, tTriggers, (auxGlobals, auxNonGlobals), auxExps)), v1) =>
             quantifiedChunkSupporter.consume(
               s = s1,
+              a = a,
               h = h,
               resource = field,
               qvars = qvars,
@@ -391,10 +391,10 @@ object consumer extends ConsumptionRules {
               negativePermissionReason = NegativePermission(acc.perm),
               notInjectiveReason = QPAssertionNotInjective(acc.loc),
               insufficientPermissionReason = InsufficientPermission(acc.loc),
-              v1)((s2, h2, snap, v2) => Q(s2.copy(constrainableARPs = s.constrainableARPs), h2, snap, v2))
-          case (s1, _, _, _, _, None, v1) => Q(s1, h, if (returnSnap) Some(Unit) else None, v1)
+              v1)((s2, oh2, h2, snap, v2) => Q(s2.copy(constrainableARPs = s.constrainableARPs), oh2, h2, snap, v2))
+          case (s1, _, _, _, _, None, v1) => Q(s1, oh, h, if (returnSnap) Some(Unit) else None, v1)
         }
-
+/*
       case QuantifiedPermissionAssertion(forall, cond, acc: ast.PredicateAccessPredicate) =>
 <<<<<<< HEAD
         val predicate = Verifier.program.findPredicate(acc.loc.predicateName)*/
@@ -487,16 +487,9 @@ object consumer extends ConsumptionRules {
               /*v1)((s2, h2, snap, v2) => Q(s2.copy(constrainableARPs = s.constrainableARPs), h2, snap, v2))
           case (s1, _, _, _, _, None, v1) => Q(s1.copy(constrainableARPs = s.constrainableARPs), h, if (returnSnap) Some(Unit) else None, v1)
         }
-<<<<<<< HEAD
 */
-/*
-      case ast.AccessPredicate(loc @ ast.FieldAccess(eRcvr, field), ePerm)
-=======
-
       case accPred@ast.AccessPredicate(loc @ ast.FieldAccess(eRcvr, field), ePerm)
->>>>>>> upstream/master
               if s.qpFields.contains(field) =>
-
         eval(s, eRcvr, pve, v)((s1, tRcvr, eRcvrNew, v1) =>
           eval(s1, ePerm, pve, v1)((s2, tPerm, ePermNew, v2) => {
             val s2p = if (s2.heapDependentTriggers.contains(field)){
@@ -519,6 +512,8 @@ object consumer extends ConsumptionRules {
             val lossExp = ePermNew.map(p => ast.PermMul(p, s2.permissionScalingFactorExp.get)(ePerm.pos, ePerm.info, ePerm.errT))
             quantifiedChunkSupporter.consumeSingleLocation(
               s2p,
+              a,
+              ePerm,
               h,
               Seq(`?r`),
               Option.when(withExp)(Seq(ast.LocalVarDecl("r", ast.Ref)(accPred.pos, accPred.info, accPred.errT))),
@@ -531,11 +526,11 @@ object consumer extends ConsumptionRules {
               None,
               pve,
               v2
-            )((s3, h3, snap, v3) => {
+            )((s3, oh3, h3, snap, v3) => {
               val s4 = s3.copy(constrainableARPs = s1.constrainableARPs,
                                partiallyConsumedHeap = Some(h3))
-              Q(s4, oh, h3, snap, v3)})}))
-
+              Q(s4, oh3, h3, snap, v3)})}))
+/*
       case ast.AccessPredicate(loc @ ast.PredicateAccess(eArgs, predname), ePerm)
               if s.qpPredicates.contains(s.program.findPredicate(predname)) =>
 
@@ -744,7 +739,7 @@ object consumer extends ConsumptionRules {
                 val ve = pve dueTo InsufficientPermission(locacc)
                 val description = s"consume ${a.pos}: $a"
                 var s3 = s2.copy(isImprecise = s.isImprecise)
-
+                
                 chunkSupporter.consume(s3, h, true, resource, tArgs, eArgs, loss, lossExp, returnSnap, ve, v2, description)((s4, h1, snap1, v3, chunkExisted) => {
 
                   profilingInfo.incrementTotalConjuncts
@@ -754,7 +749,6 @@ object consumer extends ConsumptionRules {
                     chunkSupporter.consume(s4, oh, true, resource, tArgs, eArgs, loss, lossExp, returnSnap, ve, v3, description)((s5, oh1, snap2, v4, chunkExisted1) => {
                       
                       if (!chunkExisted && !chunkExisted1) {
-
                         // unfolding cannot be the origin here
                         val runtimeCheckAstNode: CheckPosition =
                           (s5.methodCallAstNode, s5.foldOrUnfoldAstNode, s5.loopPosition) match {

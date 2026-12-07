@@ -19,6 +19,7 @@ import viper.silicon.state.terms.perms.{BigPermSum, IsPositive}
 import viper.silicon.state.terms.predef.`?r`
 import viper.silicon.state.terms.utils.consumeExactRead
 import viper.silicon.supporters.functions.{FunctionRecorder, NoopFunctionRecorder}
+import viper.silicon.supporters.Translator
 import viper.silicon.utils.ast.{BigAnd, buildMinExp}
 import viper.silicon.utils.notNothing.NotNothing
 import viper.silicon.utils.freshSnap
@@ -751,6 +752,7 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
                                  : Unit = {
 
       if (s.smDomainNeeded) {
+        println("smDomainNeeded is true")
         optQVarsInstantiations match {
           case None =>
             val comment = "Definitional axioms for snapshot map domain"
@@ -1134,6 +1136,7 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
   }
 
   def consume(s: State,
+              a: ast.Exp,
               h: Heap,
               resource: ast.Resource,
               qvars: Seq[Var],
@@ -1159,7 +1162,7 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
               notInjectiveReason: => ErrorReason,
               insufficientPermissionReason: => ErrorReason,
               v: Verifier)
-             (Q: (State, Heap, Option[Term], Verifier) => VerificationResult)
+             (Q: (State, Heap, Heap, Option[Term], Verifier) => VerificationResult)
              : VerificationResult = {
 
     val (inverseFunctions, imagesOfFormalQVars) =
@@ -1228,6 +1231,8 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
         val (relevantChunks, otherChunks) =
           quantifiedChunkSupporter.splitHeap[QuantifiedBasicChunk](
             h, ChunkIdentifier(resource, s.program))
+        val relevantHeapChunks = relevantChunks
+        val otherHeapChunks = otherChunks
         val resourceIdentifier = resource match {
           case wand: ast.MagicWand => MagicWandIdentifier(wand, s.program)
           case r => r
@@ -1350,10 +1355,10 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
                 (result, s4, h2, Some(consumedChunk))
               })((s4, optCh, v3) =>
                 optCh match {
-                  case Some(ch) if returnSnap => Q(s4, s4.h, Some(ch.snapshotMap.convert(sorts.Snap)), v3)
+                  case Some(ch) if returnSnap => Q(s4, s4.optimisticHeap, s4.h, Some(ch.snapshotMap.convert(sorts.Snap)), v3)
                   case None if returnSnap =>
-                    Q(s4, s4.h, Some(freshSnap(sorts.Snap, v3)), v3)
-                  case _ => Q(s4, s4.h, None, v3)
+                    Q(s4, s4.optimisticHeap, s4.h, Some(freshSnap(sorts.Snap, v3)), v3)
+                  case _ => Q(s4, s4.optimisticHeap, s4.h, None, v3)
                 }
               )
             } else {
@@ -1375,7 +1380,22 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
                 )
               permissionRemovalResult match {
                 case (Complete(), s2, remainingChunks) =>
+                  val (relevantOPHeapChunks, otherOPHeapChunks) =
+                    quantifiedChunkSupporter.splitHeap[QuantifiedBasicChunk](
+                      s2.optimisticHeap, ChunkIdentifier(resource, s.program))
+                  val rc = relevantOPHeapChunks.filter { ch =>
+                    if(ch.id == ChunkIdentifier(resource, s2.program) && tArgs.length == 1) {
+                      ch.singletonArguments match {
+                        case Some(args) =>
+                          !v.decider.checkgv(s2.isImprecise, tArgs.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                        case _ => true
+                      }
+                    } else {
+                      true
+                    }
+                  }
                   val h3 = Heap(remainingChunks ++ otherChunks)
+                  val oh3 = Heap(rc ++ otherOPHeapChunks)
                   if (returnSnap) {
                     val optSmDomainDefinitionCondition2 =
                       if (s2.smDomainNeeded) Some(And(condOfInvOfLoc, IsPositive(lossOfInvOfLoc), And(And(imagesOfFormalQVars))))
@@ -1388,12 +1408,170 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
                       partiallyConsumedHeap = Some(h3),
                       constrainableARPs = s.constrainableARPs,
                       smCache = smCache2)
-                    Q(s3, h3, Some(smDef2.sm.convert(sorts.Snap)), v)
+                    Q(s3, oh3, h3, Some(smDef2.sm.convert(sorts.Snap)), v)
                   } else {
-                    Q(s2, h3, None, v)
+                    Q(s2, oh3, h3, None, v)
                   }
                 case (Incomplete(_, _), s2, _) =>
-                  createFailure(pve dueTo insufficientPermissionReason, v, s2, "QP consume")}
+                  val (relevantChunks, otherChunks) =
+                    quantifiedChunkSupporter.splitHeap[QuantifiedBasicChunk](
+                      s2.optimisticHeap, ChunkIdentifier(resource, s.program))
+                  val opresult =
+                    quantifiedChunkSupporter.removePermissionsOptimistic(
+                      s.copy(smCache = smCache1),
+                      relevantChunks,
+                      formalQVars,
+                      formalQVarsExp,
+                      And(condOfInvOfLoc, And(imagesOfFormalQVars), argumentsMatch),
+                      eCond.map(c => ast.And(c, argumentsMatchExp.get)()),
+                      None,
+                      resource,
+                      lossOfInvOfLoc,
+                      lossExp,
+                      chunkOrderHeuristics,
+                      v
+                    )
+                  opresult match {
+                    case (Complete(), s3, remainingChunks) =>
+                      val rc = remainingChunks.filter { ch =>
+                        if(ch.id == ChunkIdentifier(resource, s3.program) && tArgs.length == 1) {
+                          ch.singletonArguments match {
+                            case Some(args) =>
+                              !v.decider.checkgv(s3.isImprecise, tArgs.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                            case _ => true
+                          }
+                        } else {
+                          true
+                        }
+                      }
+                      val rhc = relevantHeapChunks.filter { ch =>
+                        if(ch.id == ChunkIdentifier(resource, s3.program) && tArgs.length == 1) {
+                          ch.singletonArguments match {
+                            case Some(args) =>
+                              !v.decider.checkgv(s3.isImprecise, tArgs.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                            case _ => true
+                          }
+                        } else {
+                          true
+                        }
+                      }
+                      val oh3 = Heap(rc ++ otherChunks)
+                      val h3 = Heap(rhc ++ otherHeapChunks)
+                      if (returnSnap) {
+                        val optSmDomainDefinitionCondition2 =
+                          if (s3.smDomainNeeded) Some(And(condOfInvOfLoc, IsPositive(lossOfInvOfLoc), And(And(imagesOfFormalQVars))))
+                          else None
+                        val (smDef2, smCache2) = quantifiedChunkSupporter.summarisingSnapshotMap(
+                          s3, resource, formalQVars, relevantChunks, v, optSmDomainDefinitionCondition2)
+                        val fr3 = s3.functionRecorder.recordFvfAndDomain(smDef2)
+                          .recordFieldInv(inverseFunctions)
+                        val s4 = s3.copy(functionRecorder = fr3,
+                          constrainableARPs = s.constrainableARPs,
+                          smCache = smCache2)
+                        Q(s4, oh3, h3, Some(smDef2.sm.convert(sorts.Snap)), v)
+                      } else {
+                        Q(s3, oh3, h3, None, v)
+                      }
+                    case (Incomplete(_, _), s3, _) =>
+                      if (s3.isImprecise) {
+                        val rc = relevantChunks.filter { ch =>
+                          if(ch.id == ChunkIdentifier(resource, s3.program) && tArgs.length == 1) {
+                            ch.singletonArguments match {
+                              case Some(args) =>
+                                !v.decider.checkgv(s3.isImprecise, tArgs.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                              case _ => true
+                            }
+                          } else {
+                            true
+                          }
+                        }
+                        val rhc = relevantHeapChunks.filter { ch =>
+                          if(ch.id == ChunkIdentifier(resource, s3.program) && tArgs.length == 1) {
+                            ch.singletonArguments match {
+                              case Some(args) =>
+                                !v.decider.checkgv(s3.isImprecise, tArgs.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                              case _ => true
+                            }
+                          } else {
+                            true
+                          }
+                        }
+                        val oh1 = Heap(rc ++ otherChunks)
+                        val h3 = Heap(rhc ++ otherHeapChunks)
+                        val runtimeCheckAstNode: CheckPosition =
+                          (s3.methodCallAstNode, s3.foldOrUnfoldAstNode, s3.loopPosition) match {
+                            case (None, None, None) => CheckPosition.GenericNode(a)
+                            case (Some(methodCallAstNode), None, None) => CheckPosition.GenericNode(methodCallAstNode)
+                            case (None, Some(foldOrUnfoldAstNode), None) => CheckPosition.GenericNode(foldOrUnfoldAstNode)
+                            case (None, None, Some(loopPosition)) => loopPosition
+                            case _ => sys.error("Conflicting positions found while producing runtime check!")
+                          }
+                        
+                        val g = s3.oldStore match {
+                          case Some(g) => g
+                          case None => s3.g
+                        }
+                        val translatedArgs: Seq[ast.Exp] =
+                          tArgs.map(tArg => new Translator(s3.copy(g = g), v.decider.pcs).translate(tArg) match {
+                            case None => sys.error(s"Error translating $tArg! Exiting safely.")
+                            case Some(expr) => expr
+                          })
+                        if (s3.generateChecks) {
+                          runtimeChecks.addChecks(runtimeCheckAstNode,
+                            a,
+                            viper.silicon.utils.zip3(v.decider.pcs.branchConditionsSemanticAstNodes,
+                              v.decider.pcs.branchConditionsAstNodes,
+                              v.decider.pcs.branchConditionsOrigins).map(bc => BranchCond(bc._1, bc._2, bc._3)),
+                            a,
+                            s3.forFraming)
+                        }
+                        //Create quantified chunk full for optimistic heap 
+                        /*val snap = freshSnap(sorts.FieldValueFunction(v.snapshotSupporter.optimalSnapshotSort(resource, s3, v), resource.asInstanceOf[ast.Field].name), v)
+                        val (sm, _) = quantifiedChunkSupporter.singletonSnapshotMap(s3, resource, tArgs, snap, v)
+                        val (ch: QuantifiedBasicChunk, inverseFunctions: InverseFunctions) =
+                          quantifiedChunkSupporter.createQuantifiedChunk(
+                            qvars                = qvars,
+                            qvarExps             = qvarExps,
+                            condition            = tCond,
+                            conditionExp         = eCond,
+                            resource             = resource,
+                            arguments            = tArgs,
+                            argumentExps         = eArgs,
+                            permissions          = loss,
+                            permissionExps       = lossExp,
+                            codomainQVars        = formalQVars,
+                            codomainQVarExps     = formalQVarsExp,
+                            sm                   = sm,
+                            additionalInvArgs    = s.relevantQuantifiedVariables(tArgs).map(_._1),
+                            additionalInvArgExps = Option.when(withExp)(s.relevantQuantifiedVariables(tArgs).map(_._2.get)),
+                            userProvidedTriggers = optTrigger.map(_ => tTriggers),
+                            qidPrefix            = qid,
+                            v                    = v,
+                            program              = s.program)
+                        
+                        val s4 = s3.copy(optimisticHeap = s3.optimisticHeap + ch)*/
+
+                        if (returnSnap) {
+                          val optSmDomainDefinitionCondition2 =
+                            if (s3.smDomainNeeded) Some(And(condOfInvOfLoc, IsPositive(lossOfInvOfLoc), And(And(imagesOfFormalQVars))))
+                            else None
+                          val (smDef2, smCache2) = quantifiedChunkSupporter.summarisingSnapshotMap(
+                            s3, resource, formalQVars, relevantChunks, v, optSmDomainDefinitionCondition2)
+                          val fr3 = s3.functionRecorder.recordFvfAndDomain(smDef2)
+                            .recordFieldInv(inverseFunctions)
+                          val s4 = s3.copy(functionRecorder = fr3,
+                            //partiallyConsumedHeap = Some(h3),
+                            constrainableARPs = s.constrainableARPs,
+                            smCache = smCache2)
+                          Q(s4, oh1, h3, Some(smDef2.sm.convert(sorts.Snap)), v)
+                        } else {
+                          Q(s3, oh1, h3, None, v)
+                        }
+                      } else {
+                        createFailure(pve dueTo insufficientPermissionReason, v, s2, "QP consume")
+                      }
+                  }
+              }
             }
           case false =>
             createFailure(pve dueTo notInjectiveReason, v, s, receiverInjectivityCheck, "QP receiver injective")}
@@ -1402,6 +1580,8 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
   }
 
   def consumeSingleLocation(s: State,
+                            a: ast.Exp,
+                            perm: ast.Exp,
                             h: Heap,
                             codomainQVars: Seq[Var], /* rs := r_1, ..., r_m */
                             codomainQVarsExp: Option[Seq[ast.LocalVarDecl]],
@@ -1414,7 +1594,7 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
                             optChunkOrderHeuristic: Option[Seq[QuantifiedBasicChunk] => Seq[QuantifiedBasicChunk]],
                             pve: PartialVerificationError,
                             v: Verifier)
-                           (Q: (State, Heap, Option[Term], Verifier) => VerificationResult)
+                           (Q: (State, Heap, Heap, Option[Term], Verifier) => VerificationResult)
                            : VerificationResult = {
 
     val resource = resourceAccess.res(s.program)
@@ -1476,10 +1656,10 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
         optCh match {
           case Some(ch) if returnSnap =>
             val snap = ResourceLookup(resource, ch.snapshotMap, arguments, s4.program).convert(sorts.Snap)
-            Q(s4, s4.h, Some(snap), v2)
+            Q(s4, s4.optimisticHeap, s4.h, Some(snap), v2)
           case None if returnSnap =>
-            Q(s4, s4.h, Some(freshSnap(sorts.Snap, v2)), v2)
-          case _ => Q(s4, s4.h, None, v2)
+            Q(s4, s4.optimisticHeap, s4.h, Some(freshSnap(sorts.Snap, v2)), v2)
+          case _ => Q(s4, s4.optimisticHeap, s4.h, None, v2)
         }
       )
     } else {
@@ -1500,9 +1680,26 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
         chunkOrderHeuristics,
         v
       )
+
+      val relevantHeapChunks = relevantChunks
+      val otherHeapChunks = otherChunks
       result match {
         case (Complete(), s1, remainingChunks) =>
+          val (relevantOPHeapChunks, otherOPHeapChunks) = 
+            quantifiedChunkSupporter.splitHeap[QuantifiedBasicChunk](s1.optimisticHeap, chunkIdentifier)
+          val rc = relevantOPHeapChunks.filter { ch =>
+            if(ch.id == chunkIdentifier && arguments.length == 1) {
+              ch.singletonArguments match {
+                case Some(args) =>
+                  !v.decider.checkgv(s1.isImprecise, arguments.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                case _ => true
+              }
+            } else {
+              true
+            }
+          }
           val h1 = Heap(remainingChunks ++ otherChunks)
+          val oh1 = Heap(rc ++ otherOPHeapChunks)
           if (returnSnap) {
             val (smDef1, smCache1) =
               quantifiedChunkSupporter.summarisingSnapshotMap(
@@ -1516,15 +1713,167 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
             val s2 = s1.copy(functionRecorder = s1.functionRecorder.recordFvfAndDomain(smDef1),
               smCache = smCache1)
             val snap = ResourceLookup(resource, smDef1.sm, arguments, s2.program).convert(sorts.Snap)
-            Q(s2, h1, Some(snap), v)
+            Q(s2, oh1, h1, Some(snap), v)
           } else {
-            Q(s1, h1, None, v)
+            Q(s1, oh1, h1, None, v)
           }
-        case (Incomplete(_, _), _, _) =>
-          resourceAccess match {
-            case locAcc: ast.LocationAccess => createFailure(pve dueTo InsufficientPermission(locAcc), v, s, "single QP consume")
-            case wand: ast.MagicWand => createFailure(pve dueTo MagicWandChunkNotFound(wand), v, s, "single QP consume")
-            case _ => sys.error(s"Found resource $resourceAccess, which is not yet supported as a quantified resource.")
+        case (Incomplete(_, _), s1, _) =>
+          val (relevantChunks, otherChunks) =
+            quantifiedChunkSupporter.splitHeap[QuantifiedBasicChunk](s1.optimisticHeap, chunkIdentifier)
+          val opresult = quantifiedChunkSupporter.removePermissionsOptimistic(
+            s1,
+            relevantChunks,
+            codomainQVars,
+            codomainQVarsExp,
+            And(codomainQVars.zip(arguments).map { case (r, e) => r === e }),
+            codomainQVarsExp.map(qv => BigAnd(qv.map(_.localVar).zip(argumentsExp.get).map { case (r, e) => ast.EqCmp(r, e)() })),
+            Some(arguments),
+            resource,
+            permissions,
+            permissionsExp,
+            chunkOrderHeuristics,
+            v
+          )
+          opresult match {
+            case (Complete(), s1, remainingChunks) =>
+              //Remove potential aliases here on remaningChunks
+              val rc = remainingChunks.filter { ch =>
+                if(ch.id == chunkIdentifier && arguments.length == 1) {
+                  ch.singletonArguments match {
+                    case Some(args) =>
+                      !v.decider.checkgv(s1.isImprecise, arguments.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                    case _ => true
+                  }
+                } else {
+                  true
+                }
+              }
+              val rhc = relevantHeapChunks.filter { ch =>
+                if(ch.id == chunkIdentifier && arguments.length == 1) {
+                  ch.singletonArguments match {
+                    case Some(args) =>
+                      !v.decider.checkgv(s1.isImprecise, arguments.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                    case _ => true
+                  }
+                } else {
+                  true
+                }
+              }
+              val oh1 = Heap(rc ++ otherChunks)
+              val h1 = Heap(rhc ++ otherHeapChunks)
+              if (returnSnap) {
+                val (smDef1, smCache1) =
+                  quantifiedChunkSupporter.summarisingSnapshotMap(
+                    s = s1,
+                    resource = resource,
+                    codomainQVars = codomainQVars,
+                    relevantChunks = relevantChunks,
+                    optSmDomainDefinitionCondition = None,
+                    optQVarsInstantiations = Some(arguments),
+                    v = v)
+                val s2 = s1.copy(functionRecorder = s1.functionRecorder.recordFvfAndDomain(smDef1),
+                  smCache = smCache1)
+                val snap = ResourceLookup(resource, smDef1.sm, arguments, s2.program).convert(sorts.Snap)
+                Q(s2, oh1, h1, Some(snap), v)
+              } else {
+                Q(s1, oh1, h1, None, v)
+              }
+            case (Incomplete(_,_), s4, _) =>
+              if (s4.isImprecise) {
+                val rc = relevantChunks.filter { ch =>
+                  if(ch.id == chunkIdentifier && arguments.length == 1) {
+                    ch.singletonArguments match {
+                      case Some(args) =>
+                        !v.decider.checkgv(s1.isImprecise, arguments.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                      case _ => true
+                    }
+                  } else {
+                    true
+                  }
+                }
+                val rhc = relevantHeapChunks.filter { ch =>
+                  if(ch.id == chunkIdentifier && arguments.length == 1) {
+                    ch.singletonArguments match {
+                      case Some(args) =>
+                        !v.decider.checkgv(s1.isImprecise, arguments.head === args.head, Some(Verifier.config.checkTimeout()))._1
+                      case _ => true
+                    }
+                  } else {
+                    true
+                  }
+                }
+                val oh1 = Heap(rc ++ otherChunks)
+                val h1 = Heap(rhc ++ otherHeapChunks)
+                val runtimeCheckAstNode: CheckPosition =
+                  (s4.methodCallAstNode, s4.foldOrUnfoldAstNode, s4.loopPosition) match {
+                    case (None, None, None) => CheckPosition.GenericNode(a)
+                    case (Some(methodCallAstNode), None, None) => CheckPosition.GenericNode(methodCallAstNode)
+                    case (None, Some(foldOrUnfoldAstNode), None) => CheckPosition.GenericNode(foldOrUnfoldAstNode)
+                    case (None, None, Some(loopPosition)) => loopPosition
+                    case _ => sys.error("Conflicting positions found while producing runtime check!")
+                  }
+                
+                val g = s4.oldStore match {
+                  case Some(g) => g
+                  case None => s4.g
+                }
+                val translatedArgs: Seq[ast.Exp] =
+                  arguments.map(tArg => new Translator(s4.copy(g = g), v.decider.pcs).translate(tArg) match {
+                    case None => sys.error("Error translating! Exiting safely.")
+                    case Some(expr) => expr
+                  })
+                //Need to translate permissions
+                if (s4.generateChecks) {
+                  runtimeChecks.addChecks(runtimeCheckAstNode,
+                    ast.FieldAccessPredicate(ast.FieldAccess(translatedArgs.head, resource.asInstanceOf[ast.Field])(), Some(perm))(),
+                    viper.silicon.utils.zip3(v.decider.pcs.branchConditionsSemanticAstNodes,
+                      v.decider.pcs.branchConditionsAstNodes,
+                      v.decider.pcs.branchConditionsOrigins).map(bc => BranchCond(bc._1, bc._2, bc._3)),
+                    a,
+                    s4.forFraming)
+                }
+                //Add to optimistic heap quantified chunk single
+                /*val snap = freshSnap(v.symbolConverter.toSort((resource.asInstanceOf[ast.Field]).typ), v)
+                val (sm, _) = quantifiedChunkSupporter.singletonSnapshotMap(s4, resource, arguments, snap, v)
+                val ch = quantifiedChunkSupporter.createSingletonQuantifiedChunk(
+                  Seq(`?r`), 
+                  Option.when(withExp)(Seq(ast.LocalVarDecl(`?r`.id.name, ast.Ref)())), 
+                  resource, 
+                  arguments,
+                  argumentsExp,
+                  FullPerm,
+                  Option.when(withExp)(ast.FullPerm()()), 
+                  sm, 
+                  s4.program)*/
+                //println((s4.optimisticHeap + ch).values)
+
+                //val s5 = s4.copy(optimisticHeap = s4.optimisticHeap + ch)
+                //Q(s4.copy(optimisticHeap = s4.optimisticHeap + ch), s4.h, sm, v)
+                if (returnSnap) {
+                  val (smDef1, smCache1) =
+                    quantifiedChunkSupporter.summarisingSnapshotMap(
+                      s = s4,
+                      resource = resource,
+                      codomainQVars = codomainQVars,
+                      relevantChunks = relevantChunks,
+                      optSmDomainDefinitionCondition = None,
+                      optQVarsInstantiations = Some(arguments),
+                      v = v)
+                  val s5 = s4.copy(functionRecorder = s4.functionRecorder.recordFvfAndDomain(smDef1),
+                    smCache = smCache1)
+                  val snap = ResourceLookup(resource, smDef1.sm, arguments, s5.program).convert(sorts.Snap)
+                  //Understand more about aliases and when to remove them
+                  Q(s5, oh1, h1, Some(snap), v)
+                } else {
+                  Q(s4, oh1, h1, None, v)
+                }
+              } else {
+                resourceAccess match {
+                  case locAcc: ast.LocationAccess => createFailure(pve dueTo InsufficientPermission(locAcc), v, s, "single QP consume")
+                  case wand: ast.MagicWand => createFailure(pve dueTo MagicWandChunkNotFound(wand), v, s, "single QP consume")
+                  case _ => sys.error(s"Found resource $resourceAccess, which is not yet supported as a quantified resource.")
+                }
+              }
           }
       }
     }
@@ -1564,6 +1913,149 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
   // TODO: Consider taking a single term λr.q(r) that maps to a permission amount,
   //       as done in my thesis
   def removePermissions(s: State,
+                        relevantChunks: Seq[QuantifiedBasicChunk],
+                        codomainQVars: Seq[Var], /* rs := r_1, ..., r_m */
+                        codomainQVarsExp: Option[Seq[ast.LocalVarDecl]],
+                        condition: Term, // c(rs)
+                        conditionExp: Option[ast.Exp], // c(rs)
+                        optQVarValues: Option[Seq[Term]], /* optionally actual known values vs := v_1, ..., v_m for all codomainQVars
+                                                             (if we're consuming a single location), i.e., if condition is
+                                                             forall i :: r_i == v_i */
+                        resource: ast.Resource, // field f: e_1(rs).f; or predicate P: P(es); or magic wand
+                        perms: Term, // p(rs)
+                        permsExp: Option[ast.Exp], // p(rs)
+                        chunkOrderHeuristic: Seq[QuantifiedBasicChunk] => Seq[QuantifiedBasicChunk],
+                        v: Verifier)
+                       : (ConsumptionResult, State, Seq[QuantifiedBasicChunk]) = {
+
+
+    val rmPermRecord = new CommentRecord("removePermissions", s, v.decider.pcs)
+    val sepIdentifier = v.symbExLog.openScope(rmPermRecord)
+
+    val requiredId = ChunkIdentifier(resource, s.program)
+    assert(
+      relevantChunks forall (_.id == requiredId),
+      s"Expected only chunks for resource $resource, but got: $relevantChunks")
+
+    val candidates =
+      if (Verifier.config.disableChunkOrderHeuristics()) relevantChunks
+      else chunkOrderHeuristic(relevantChunks)
+
+    val constrainPermissions = !consumeExactRead(perms, s.constrainableARPs)
+    if (s.assertReadAccessOnly) {
+      val result = assertReadPermission(s, candidates, codomainQVars, condition, perms, permsExp, v)
+      return (result, s, relevantChunks)
+    }
+
+
+    var remainingChunks = Vector.empty[QuantifiedBasicChunk]
+    var permsNeeded = perms
+    var permsNeededExp = permsExp
+    var success: ConsumptionResult = Incomplete(permsNeeded, Option.when(withExp)(ast.TrueLit()()))
+
+    v.decider.prover.comment("Precomputing data for removing quantified permissions")
+
+    val additionalArgs = s.relevantQuantifiedVariables.map(_._1)
+    var currentFunctionRecorder = s.functionRecorder
+
+    val precomputedData = candidates map { ch =>
+      // ME: When using Z3 via API, it is beneficial to not use macros, since macro-terms will *always* be different
+      // (leading to new terms that have to be translated), whereas without macros, we can usually use a term
+      // that already exists.
+      // ME: Update: Actually, it seems better to use macros even with the API since Silicon terms can grow so large
+      // that e.g. the instantiate call in createPermissionConstraintAndDepletedCheck takes forever, before even
+      // converting to a Z3 term.
+      // During function verification, we should not define macros, since they could contain resullt, which is not
+      // defined elsewhere.
+      val declareMacro = s.functionRecorder == NoopFunctionRecorder // && !Verifier.config.useFlyweight
+
+      val permsProvided = ch.perm
+      val permsProvidedExp = ch.permExp
+      val permsTaken = if (declareMacro) {
+        val permsTakenBody = Ite(condition, PermMin(permsProvided, permsNeeded), NoPerm)
+        val permsTakenArgs = codomainQVars ++ additionalArgs
+        val permsTakenDecl = v.decider.freshMacro("pTaken", permsTakenArgs, permsTakenBody)
+        val permsTakenMacro = Macro(permsTakenDecl.id, permsTakenDecl.args.map(_.sort), permsTakenDecl.body.sort)
+        currentFunctionRecorder = currentFunctionRecorder.recordFreshMacro(permsTakenDecl)
+        val permsTakenApp = App(permsTakenMacro, permsTakenArgs)
+        v.symbExLog.addMacro(permsTakenApp, permsTakenBody)
+        permsTakenApp
+      } else {
+        Ite(condition, PermMin(permsProvided, permsNeeded), NoPerm)
+      }
+      val permsTakenExp = conditionExp.map(c => ast.CondExp(c, buildMinExp(Seq(permsProvidedExp.get, permsNeededExp.get), ast.Perm), ast.NoPerm()())())
+
+      permsNeeded = PermMinus(permsNeeded, permsTaken)
+      permsNeededExp = permsNeededExp.map(pn => ast.PermSub(pn, permsTakenExp.get)())
+
+      (ch, permsTaken, permsNeeded, permsTakenExp, permsNeededExp)
+    }
+
+    v.decider.prover.comment(s"Done precomputing, updating quantified chunks")
+    v.decider.prover.saturate(Verifier.config.proverSaturationTimeouts.beforeIteration)
+
+    var tookEnoughCheck = Forall(codomainQVars, Implies(condition, permsNeeded === NoPerm), Nil)
+
+    precomputedData foreach { case (ithChunk, ithPTaken, ithPNeeded, ithPTakenExp, ithPNeededExp) =>
+      if (success.isComplete){
+        remainingChunks = remainingChunks :+ ithChunk
+      }else {
+        val (permissionConstraint, depletedCheck, permissionConstraintExp, _) =
+          createPermissionConstraintAndDepletedCheck(
+            codomainQVars, codomainQVarsExp, condition, conditionExp, optQVarValues, perms, permsExp, constrainPermissions, ithChunk, ithPTaken, ithPTakenExp, v)
+
+        if (constrainPermissions) {
+          v.decider.prover.comment(s"Constrain original permissions $perms")
+
+          v.decider.assume(permissionConstraint, permissionConstraintExp, permissionConstraintExp)
+          remainingChunks =
+            remainingChunks :+ ithChunk.permMinus(ithPTaken, ithPTakenExp)
+        } else {
+          v.decider.prover.comment(s"Chunk depleted?")
+          val chunkDepleted = v.decider.check(depletedCheck, Verifier.config.splitTimeout())
+          if (!chunkDepleted) {
+            val unusedCheck = Forall(codomainQVars, ithPTaken === NoPerm, Nil)
+            val chunkUnused = v.decider.check(unusedCheck, Verifier.config.checkTimeout())
+            if (chunkUnused) {
+              remainingChunks = remainingChunks :+ ithChunk
+            } else {
+              remainingChunks =
+                remainingChunks :+ ithChunk.permMinus(ithPTaken, ithPTakenExp)
+            }
+          }
+        }
+
+        /* The success-check inside this loop is done with a (short) timeout.
+         * Outside of the loop, the last success-check (potentially) needs to be
+         * re-done, but without a timeout. In order to make this possible,
+         * the assertion to check is recorded by tookEnoughCheck.
+         */
+        tookEnoughCheck =
+          Forall(codomainQVars, Implies(condition, ithPNeeded === NoPerm), Nil)
+
+        v.decider.prover.comment(s"Intermediate check if already taken enough permissions")
+        success = if (v.decider.check(tookEnoughCheck, Verifier.config.splitTimeout())) {
+          Complete()
+        } else {
+          Incomplete(ithPNeeded, ithPNeededExp)
+        }
+      }
+    }
+    
+    v.decider.prover.comment("Final check if taken enough permissions")
+    success =
+      if (success.isComplete || v.decider.check(tookEnoughCheck, Verifier.config.assertTimeout.getOrElse(0)) /* This check is a must-check, i.e. an assert */)
+        Complete()
+      else
+        success
+
+    v.decider.prover.comment("Done removing quantified permissions")
+    v.symbExLog.closeScope(sepIdentifier)
+    
+    (success, s.copy(functionRecorder = currentFunctionRecorder), remainingChunks)
+  }
+
+  def removePermissionsOptimistic(s: State,
                         relevantChunks: Seq[QuantifiedBasicChunk],
                         codomainQVars: Seq[Var], /* rs := r_1, ..., r_m */
                         codomainQVarsExp: Option[Seq[ast.LocalVarDecl]],
@@ -1702,7 +2194,8 @@ object quantifiedChunkSupporter extends QuantifiedChunkSupport {
 
     v.decider.prover.comment("Done removing quantified permissions")
     v.symbExLog.closeScope(sepIdentifier)
-    
+   
+
     (success, s.copy(functionRecorder = currentFunctionRecorder), remainingChunks)
   }
 

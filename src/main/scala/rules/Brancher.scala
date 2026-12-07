@@ -12,7 +12,7 @@ import viper.silicon.decider.PathConditionStack
 import viper.silicon.interfaces.{Unreachable, VerificationResult, Success, Failure => InterfaceFailure}
 import viper.silicon.logger.SymbExLogger
 import viper.silicon.reporting.condenseToViperResult
-import viper.silicon.state.{State, CheckPosition, runtimeChecks, BranchCond}
+import viper.silicon.state.{State, CheckPosition, runtimeChecks, BranchCond, Heap}
 import viper.silicon.state.terms.{FunctionDecl, MacroDecl, Not, Term}
 import viper.silicon.supporters.Translator
 import viper.silicon.utils
@@ -52,7 +52,8 @@ object brancher extends BranchingRules {
     val negatedConditionExp = ast.Not(conditionExp._1)(pos = conditionExp._1.pos, info = conditionExp._1.info, ast.NoTrafos)
     val negatedConditionExpNew = conditionExp._2.map(ce => ast.Not(ce)(pos = ce.pos, info = ce.info, ast.NoTrafos))
     val (g, h, oh) = s.oldStore match {
-      case Some(store) => (store, s.h + s.oldHeaps(Verifier.PRE_HEAP_LABEL), s.optimisticHeap + s.oldHeaps(Verifier.PRE_OPTHEAP_LABEL))
+      case Some(store) =>
+        (store, s.h + s.oldHeaps.getOrElse(Verifier.PRE_HEAP_LABEL, Heap()), s.optimisticHeap + s.oldHeaps.getOrElse(Verifier.PRE_OPTHEAP_LABEL, Heap()))
       case None => (s.g, s.h, s.optimisticHeap)
     }
     
@@ -162,7 +163,7 @@ object brancher extends BranchingRules {
             v1.decider.prover.comment(s"[else-branch: $cnt | $negatedCondition]")
             val negCond: Exp =
               (new Translator(s1.copy(g = g, h = h1, optimisticHeap = oh1), v1.decider.pcs).translate(negatedCondition) match {
-                case None => sys.error("Error translating! Exiting safely.")
+                case None => sys.error(s"Error translating $negatedCondition! Exiting safely.")
                 case Some(expr) => expr
               })
             v1.decider.setCurrentBranchCondition(negatedCondition, (negatedConditionExp, negatedConditionExpNew), negCond, position, origin)

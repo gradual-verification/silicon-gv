@@ -368,7 +368,7 @@ object executor extends ExecutionRules {
                * havoc variables will get a new suffix
                */
               val xNew = v.decider.fresh(x)
-              val existingTerm = map(x)
+              //val existingTerm = map(x)
               /* if the variable cannot be found in freshPositions, it means
                * that it has not been assigned to yet
                */
@@ -431,7 +431,7 @@ object executor extends ExecutionRules {
                   phase1data.foldLeft(Success(): VerificationResult) {
                     case (result, _) if !result.continueVerification => result
                     case (intermediateResult, (s1, pcs, ff1)) => /* [BRANCH-PARALLELISATION] ff1 */
-                      val s2 = s1.copy(invariantContexts = (s0.isImprecise, sLeftover.isImprecise, sLeftover.h, sLeftover.optimisticHeap) +: s1.invariantContexts)
+                      val s2 = s1.copy(invariantContexts = (s0.isImprecise, sLeftover.isImprecise, sLeftover.h, sLeftover.optimisticHeap) +: s1.invariantContexts, oldStore = Some(s1.g))
                       intermediateResult combine executionFlowController.locally(s2, v1)((s3, v2) => {
                         v2.decider.declareAndRecordAsFreshFunctions(ff1 -- v2.decider.freshFunctions) /* [BRANCH-PARALLELISATION] */
                         v2.decider.assume(pcs.assumptions, Option.when(withExp)(DebugExp.createInstance("Loop invariant", pcs.assumptionExps)), false)
@@ -461,8 +461,8 @@ object executor extends ExecutionRules {
              */
             v.decider.prover.comment("Loop head block: Re-establish invariant")
             // this is the consume at the end of the loop body
-            
-            val s0 = s.copy(loopPosition = Some(CheckPosition.Loop(invs, LoopPosition.End)))
+           
+            val s0 = s.copy(loopPosition = Some(CheckPosition.Loop(invs, LoopPosition.End)), oldStore = Some(s.g))
 
             val edges = s0.methodCfg.outEdges(block)
             val (outEdges, otherEdges) = edges partition(_.kind == cfg.Kind.Out)
@@ -524,7 +524,7 @@ object executor extends ExecutionRules {
     val s = state.copy(h = magicWandSupporter.getExecutionHeap(state))
     val Q: (State, Verifier) => VerificationResult = (s, v) => {
       continuation(magicWandSupporter.moveToReserveHeap(s, v), v)}
-
+    
     /* For debugging-purposes only */
     stmt match {
       case _: ast.Seqn =>
@@ -567,9 +567,9 @@ object executor extends ExecutionRules {
        */
 
       /* Assignment for a field that contains quantified chunks */
-      case ass @ ast.FieldAssign(fa @ ast.FieldAccess(eRcvr, field), rhs)
+      /*case ass @ ast.FieldAssign(fa @ ast.FieldAccess(eRcvr, field), rhs)
         if s.qpFields.contains(field) => sys.error(s"Quantified permissions not supported for the field in (${stmt.getClass.getName}): $stmt")
-      /*
+      */
       case ass @ ast.FieldAssign(fa @ ast.FieldAccess(eRcvr, field), rhs)
               if s.qpFields.contains(field) =>
 
@@ -606,6 +606,7 @@ object executor extends ExecutionRules {
               chunkOrderHeuristics,
               v2
             )
+
             result match {
               case (Complete(), s3, remainingChunks) =>
                 val h3 = Heap(remainingChunks ++ otherChunks)
@@ -619,13 +620,114 @@ object executor extends ExecutionRules {
                   val debugExp2 = Option.when(withExp)(DebugExp.createInstance(s"FieldTrigger(${eRcvrNew.toString()}.${field.name})"))
                   v1.decider.assume(FieldTrigger(field.name, sm, tRcvr), debugExp2)
                 }
+                //Produce in heap
                 val s4 = s3.copy(h = h3 + ch)
                 val (debugHeapName, _) = v.getDebugOldLabel(s4, fa.pos)
                 val s5 = if (withExp) s4.copy(oldHeaps = s4.oldHeaps + (debugHeapName -> magicWandSupporter.getEvalHeap(s4))) else s4
                 Q(s5, v2)
               case (Incomplete(_, _), s3, _) =>
-                createFailure(pve dueTo InsufficientPermission(fa), v2, s3, "sufficient permission")}}))
-*/
+                val (relevantChunks, otherChunks) =
+                  quantifiedChunkSupporter.splitHeap[QuantifiedFieldChunk](s3.optimisticHeap, BasicChunkIdentifier(field.name))
+                val opresult = quantifiedChunkSupporter.removePermissionsOptimistic(
+                  s3,
+                  relevantChunks,
+                  Seq(`?r`),
+                  Option.when(withExp)(Seq(ast.LocalVarDecl(`?r`.id.name, ast.Ref)())),
+                  `?r` === tRcvr,
+                  eRcvrNew.map(r => ast.EqCmp(ast.LocalVar(`?r`.id.name, ast.Ref)(), r)()),
+                  Some(Seq(tRcvr)),
+                  field,
+                  FullPerm,
+                  Option.when(withExp)(ast.FullPerm()()),
+                  chunkOrderHeuristics,
+                  v2
+                )
+                opresult match {
+                  case (Complete(), s4, remainingChunks) =>
+                    val h4 = Heap(remainingChunks ++ otherChunks)
+                    val (sm, smValueDef) = quantifiedChunkSupporter.singletonSnapshotMap(s4, field, Seq(tRcvr), tRhs, v2)
+                    v1.decider.prover.comment("Definitional axioms for singleton-FVF's value")
+                    val debugExp = Option.when(withExp)(DebugExp.createInstance("Definitional axioms for singleton-FVF's value", isInternal_ = true))
+                    v1.decider.assumeDefinition(smValueDef, debugExp)
+                    val ch = quantifiedChunkSupporter.createSingletonQuantifiedChunk(Seq(`?r`), Option.when(withExp)(Seq(ast.LocalVarDecl("r", ast.Ref)(ass.pos, ass.info, ass.errT))),
+                      field, Seq(tRcvr), Option.when(withExp)(Seq(eRcvrNew.get)), FullPerm, Option.when(withExp)(ast.FullPerm()(ass.pos, ass.info, ass.errT)), sm, s.program)
+                    if (s4.heapDependentTriggers.contains(field)) {
+                      val debugExp2 = Option.when(withExp)(DebugExp.createInstance(s"FieldTrigger(${eRcvrNew.toString()}.${field.name})"))
+                      v1.decider.assume(FieldTrigger(field.name, sm, tRcvr), debugExp2)
+                    }
+                    val s5 = s4.copy(h = h4 + ch)
+                    val (debugHeapName, _) = v.getDebugOldLabel(s5, fa.pos)
+                    val s6 = if (withExp) s5.copy(oldHeaps = s5.oldHeaps + (debugHeapName -> magicWandSupporter.getEvalHeap(s5))) else s5
+                    Q(s6, v2)
+                  case (Incomplete(_,_), s4, _) =>
+                    if (s4.isImprecise) {
+                      val runtimeCheckAstNode: CheckPosition =
+                        (s4.methodCallAstNode, s4.foldOrUnfoldAstNode, s4.loopPosition) match {
+                          case (None, None, None) => CheckPosition.GenericNode(stmt)
+                          case (Some(methodCallAstNode), None, None) => CheckPosition.GenericNode(methodCallAstNode)
+                          case (None, Some(foldOrUnfoldAstNode), None) => CheckPosition.GenericNode(foldOrUnfoldAstNode)
+                          case (None, None, Some(loopPosition)) => loopPosition
+                          case _ => sys.error("Conflicting positions found while producing runtime check!")
+                        }
+                      
+                      val g = s4.oldStore match {
+                        case Some(g) => g
+                        case None => s4.g
+                      }
+                      val translatedRcvr: ast.Exp =
+                        (new Translator(s4.copy(g = g), v2.decider.pcs).translate(tRcvr)) match {
+                          case None => sys.error("Error translating! Exiting safely.")
+                          case Some(expr) => expr
+                        }
+                      if (s4.generateChecks) {
+                        runtimeChecks.addChecks(runtimeCheckAstNode,
+                          ast.FieldAccessPredicate(ast.FieldAccess(translatedRcvr, field)(), Some(ast.FullPerm()()))(),
+                          viper.silicon.utils.zip3(v2.decider.pcs.branchConditionsSemanticAstNodes,
+                            v2.decider.pcs.branchConditionsAstNodes,
+                            v2.decider.pcs.branchConditionsOrigins).map(bc => BranchCond(bc._1, bc._2, bc._3)),
+                          fa,
+                          s4.forFraming)
+                      }
+                      /*val snap = freshSnap(v2.symbolConverter.toSort(field.typ), v2)
+                      val (sm, _) = quantifiedChunkSupporter.singletonSnapshotMap(s4, field, Seq(tRcvr), snap, v2)
+                      val ch = quantifiedChunkSupporter.createSingletonQuantifiedChunk(
+                        Seq(`?r`), 
+                        Option.when(withExp)(Seq(ast.LocalVarDecl(`?r`.id.name, ast.Ref)())), 
+                        field, 
+                        Seq(tRcvr), 
+                        Option.when(withExp)(Seq(eRcvrNew.get)),
+                        FullPerm,
+                        Option.when(withExp)(ast.FullPerm()()), 
+                        sm, 
+                        s4.program)
+                      //println((s4.optimisticHeap + ch).values)*/
+                      //Q(s4.copy(optimisticHeap = s4.optimisticHeap + ch), v2)
+                      val (sm, smValueDef) = quantifiedChunkSupporter.singletonSnapshotMap(s4, field, Seq(tRcvr), tRhs, v2)
+                      v1.decider.prover.comment("Definitional axioms for singleton-FVF's value")
+                      val debugExp = Option.when(withExp)(DebugExp.createInstance("Definitional axioms for singleton-FVF's value", isInternal_ = true))
+                      v1.decider.assumeDefinition(smValueDef, debugExp)
+                      val ch = quantifiedChunkSupporter.createSingletonQuantifiedChunk(
+                        Seq(`?r`), 
+                        Option.when(withExp)(Seq(ast.LocalVarDecl("r", ast.Ref)(ass.pos, ass.info, ass.errT))),
+                        field, 
+                        Seq(tRcvr), 
+                        Option.when(withExp)(Seq(eRcvrNew.get)), 
+                        FullPerm, 
+                        Option.when(withExp)(ast.FullPerm()(ass.pos, ass.info, ass.errT)), 
+                        sm, 
+                        s.program)
+                      val s5 = s4.copy(h = s4.h + ch)
+                      val (debugHeapName, _) = v.getDebugOldLabel(s5, fa.pos)
+                      val s6 = if (withExp) s5.copy(oldHeaps = s5.oldHeaps + (debugHeapName -> magicWandSupporter.getEvalHeap(s5))) else s5
+                      Q(s6, v2)
+                    } else {
+                      createFailure(pve dueTo InsufficientPermission(fa), v2, s4, "sufficient permission")
+                    }
+                }
+            }
+          }))
+
+
       case ass @ ast.FieldAssign(fa @ ast.FieldAccess(eRcvr, field), rhs) =>
        
         assert(!s.exhaleExt)
@@ -919,7 +1021,7 @@ object executor extends ExecutionRules {
             v2.decider.assertgv(s2.isImprecise, IsPositive(tPerm)) { //The IsPositive check is redundant
               case true =>
                 val wildcards = s2.constrainableARPs -- s1.constrainableARPs
-                predicateSupporter.unfold(s2.copy(smCache = smCache1), predicate, Some(unfold), tArgs, eArgsNew, tPerm, ePermNew, wildcards, pve, v2, pa)(Q)
+                predicateSupporter.unfold(s2.copy(smCache = smCache1), pap, ePerm, predicate, Some(unfold), tArgs, eArgsNew, tPerm, ePermNew, wildcards, pve, v2, pa)(Q)
               case false =>
                 createFailure(pve dueTo NegativePermission(ePerm), v2, s2, "")
             } match {

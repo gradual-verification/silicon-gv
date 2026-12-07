@@ -404,8 +404,10 @@ object chunkSupporter extends ChunkSupportRules {
 
                     val (g, tH, tOH) = s2.oldStore match {
                       /* this match sequence shouldn't be necessary based on currently functionality, but here for safety - JW */
-                      case Some(g) => (g, s2.h + s2.oldHeaps(Verifier.PRE_HEAP_LABEL), s2.optimisticHeap + s2.oldHeaps(Verifier.PRE_OPTHEAP_LABEL))
-                      case None => (s2.g, s2.h, s2.optimisticHeap)
+                      case Some(g) => 
+                        (g, s2.h + s2.oldHeaps.getOrElse(Verifier.PRE_HEAP_LABEL, Heap()), s2.optimisticHeap + s2.oldHeaps.getOrElse(Verifier.PRE_OPTHEAP_LABEL, Heap()))
+                      case None => 
+                        (s2.g, s2.h, s2.optimisticHeap)
                     }
                     val translatedArgs: Seq[ast.Exp] =
                       args.map(tArg => new Translator(s2.copy(g = g, h = tH, optimisticHeap = tOH), v.decider.pcs).translate(tArg) match {

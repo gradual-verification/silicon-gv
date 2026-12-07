@@ -220,7 +220,6 @@ object producer extends ProductionRules {
 
     v.logger.debug(s"\nPRODUCE ${viper.silicon.utils.ast.sourceLineColumn(a)}: $a")
     v.logger.debug(v.stateFormatter.format(s, v.decider.pcs))
-
     val Q: (State, Verifier) => VerificationResult = (state, verifier) =>
       continuation(if (state.exhaleExt) state.copy(reserveHeaps = state.h +: state.reserveHeaps.drop(1)) else state, verifier)
 
@@ -331,15 +330,15 @@ object producer extends ProductionRules {
               val (debugHeapName, debugLabel) = v2.getDebugOldLabel(s2_0, accPred.pos)
               val snapExp = Option.when(withExp)(ast.DebugLabelledOld(ast.FieldAccess(eRcvrNew.get, field)(), debugLabel)(accPred.pos, accPred.info, accPred.errT))
               val gainExp = ePermNew.map(p => ast.PermMul(p, s2_0.permissionScalingFactorExp.get)(p.pos, p.info, p.errT))
-/*            if (s2.qpFields.contains(field)) {
- *            val trigger = (sm: Term) => FieldTrigger(field.name, sm, tRcvr)
- *            quantifiedChunkSupporter.produceSingleLocation(s2, field, Seq(`?r`), Seq(tRcvr), snap, gain, trigger, v2)(Q)
- *          } else {
- */
-              val ch = BasicChunk(FieldID, BasicChunkIdentifier(field.name), Seq(tRcvr), Option.when(withExp)(Seq(eRcvrNew.get)), snap, snapExp, gain, gainExp)
-              chunkSupporter.produce(s2_0, s2_0.h, ch, v2)((s3, h3, v3) => {
-                v3.decider.assume(tRcvr !== Null, None)
-                Q(s3.copy(h = h3), v3)})
+              if (s2.qpFields.contains(field)) {
+                val trigger = (sm: Term) => FieldTrigger(field.name, sm, tRcvr)
+                quantifiedChunkSupporter.produceSingleLocation(s2, field, Seq(`?r`), Option.when(withExp)(Seq(ast.LocalVarDecl(`?r`.id.name, ast.Ref)())), Seq(tRcvr), Option.when(withExp)(Seq(eRcvrNew.get)), snap, gain, gainExp, trigger, v2)(Q)
+              } else {
+                val ch = BasicChunk(FieldID, BasicChunkIdentifier(field.name), Seq(tRcvr), Option.when(withExp)(Seq(eRcvrNew.get)), snap, snapExp, gain, gainExp)
+                chunkSupporter.produce(s2_0, s2_0.h, ch, v2)((s3, h3, v3) => {
+                  v3.decider.assume(tRcvr !== Null, None)
+                  Q(s3.copy(h = h3), v3)})
+              }
             }
         }))
 
@@ -419,10 +418,10 @@ object producer extends ProductionRules {
         magicWandSupporter.createChunk(s, wand, MagicWandSnapshot(snap), pve, v)((s1, chWand, v1) =>
           chunkSupporter.produce(s1, s1.h, chWand, v1)((s2, h2, v2) =>
             Q(s2.copy(h = h2), v2)))
-
-       * TODO: Initial handling of QPs is identical/very similar in consumer
+*/
+       /* TODO: Initial handling of QPs is identical/very similar in consumer
        *       and producer. Try to unify the code.
-       *
+       */
       case QuantifiedPermissionAssertion(forall, cond, acc: ast.FieldAccessPredicate) =>
         val qid = acc.loc.field.name
         val optTrigger =
@@ -458,7 +457,7 @@ object producer extends ProductionRules {
             )(Q)
           case (s1, _, _, _, _, None, v1) => Q(s1.copy(constrainableARPs = s.constrainableARPs), v1)
         }
-
+/*
       case QuantifiedPermissionAssertion(forall, cond, acc: ast.PredicateAccessPredicate) =>
         val predicate = s.program.findPredicate(acc.loc.predicateName)
         val formalVars = s.predicateFormalVarMap(predicate)
