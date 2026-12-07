@@ -284,7 +284,7 @@ class Z3ProverAPI(uniqueId: String,
   def cleanTriggers(term: Term): Term = {
     triggerGenerator.setCustomIsForbiddenInTrigger(triggerGenerator.advancedIsForbiddenInTrigger)
     val cleanTerm = term.transform {
-      case q@Quantification(_, _, _, triggers, _, _, _) if triggers.nonEmpty =>
+      case q@Quantification(_, _, _, triggers, _, _, _, _, _) if triggers.nonEmpty =>
         val goodTriggers = triggers.filterNot(trig => trig.p.exists(ptrn =>
           ptrn.isInstanceOf[Var] || ptrn.shallowCollect {
           case t => triggerGenerator.isForbiddenInTrigger(t)

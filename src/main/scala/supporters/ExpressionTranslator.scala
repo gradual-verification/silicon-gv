@@ -75,14 +75,14 @@ trait ExpressionTranslator {
          *       postcondition) yielded.
          */
 
-        val (eQuant, qantOp, eTriggers) = sourceQuant match {
+        val (eQuant, qantOp, eTriggers, eLower, eUpper) = sourceQuant match {
           case forall: ast.Forall =>
             /* It is expected that quantifiers have already been provided with triggers,
              * either explicitly or by using a trigger generator.
              */
-            (forall, Forall, forall.triggers)
+            (forall, Forall, forall.triggers, forall.lower, forall.upper)
           case exists: ast.Exists =>
-            (exists, Exists, exists.triggers)
+            (exists, Exists, exists.triggers, Seq.empty, Seq.empty)
           case _: ast.ForPerm => sys.error(s"Unexpected quantified expression $sourceQuant")
         }
 
@@ -124,7 +124,9 @@ trait ExpressionTranslator {
                        translatedTriggers,
                        "",
                        false,
-                       weight)
+                       weight,
+                       eLower map f,
+                       eUpper map f)
 
       case _: ast.TrueLit => True
       case _: ast.FalseLit => False

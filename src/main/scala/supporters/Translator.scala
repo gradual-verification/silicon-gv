@@ -10,6 +10,7 @@ import viper.silicon.verifier.Verifier
 final class Translator(s: State, pcs: RecordedPathConditions) {
   private var translatingVars: Seq[terms.Term] = Seq()
   private var translatingRegexSingleton: Boolean = false
+  private var boundVars: Map[terms.Var, ast.LocalVar] = Map.empty
   // this is, to some extent, a stub method currently
   def translate(t: terms.Term): Option[ast.Exp] = {
     t match {
@@ -116,6 +117,23 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case (Some(e1), Some(e2), Some(e3)) => Some(ast.CondExp(e1, e2, e3)())
           case _                              => None
         }
+//<<<<<<< HEAD
+      case v @ terms.Var(name, sort, b0) =>
+        boundVars.get(v) match {
+          case some @ Some(_) => some
+          case None =>
+            sort match {
+              case terms.sorts.Snap => {
+                println(
+                  "WARNING: We encountered a snapshot variable, but this should not"
+                    + "happen! Returning None"
+                )
+                None
+              }
+              case _ => selectShortestField(variableResolver(terms.Var(name, sort, b0)))
+            }
+        }
+//=======
       case terms.ArrayAt(t0, t1) =>
         (translate(t0), translate(t1)) match {
           case (Some(e1), Some(e2)) => Some(ast.ArrayIndex(e1, e2)())
@@ -131,7 +149,7 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case Some(e0) => Some(ast.FieldAccess(e0, ast.Field(field, sortToType(t.sort))())())
           case _ => None
         }
-      case terms.Var(name, sort, b0) =>
+/*      case terms.Var(name, sort, b0) =>
         sort match {
           case terms.sorts.Snap => {
             println(
@@ -143,7 +161,8 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case _ => {
             selectShortestField(variableResolver(terms.Var(name, sort, b0)))
           }
-        }
+>>>>>>> array-impl
+        }*/
       case terms.SortWrapper(t, sort) => 
         Some(variableResolver(terms.SortWrapper(t, sort))(0))
       // how do we deal with snapshots? we need not {
@@ -161,11 +180,32 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
       // case terms.Second(_)     => None
       // case terms.Combine(_, _) => None
       // }
+      case terms.Quantification(qOp, vars, body, _, _, _, _, lower, upper) =>
+        val loExps = lower.map(translate)
+        val hiExps = upper.map(translate)
+        if (loExps.exists(_.isEmpty) || hiExps.exists(_.isEmpty)) {
+          None
+        } else {
+          val varDecls = vars.map(v => ast.LocalVarDecl(v.id.name, resolveType(v))())
+          val prevBoundVars = boundVars
+          boundVars = prevBoundVars ++ vars.zip(varDecls.map(_.localVar))
+          val bodyExp = try {
+            translate(body)
+          } finally {
+            boundVars = prevBoundVars
+          }
+          bodyExp.map { b =>
+            qOp match {
+              case terms.Forall => ast.Forall(varDecls, Seq.empty, b, loExps.flatten, hiExps.flatten)()
+              case terms.Exists => ast.Exists(varDecls, Seq.empty, b)()
+            }
+          }
+        }
       case terms.App(applicable, args) => //sys.error(s"Unable to translate applicable: ${applicable} args: ${args}")
         tryTranslating(pcs.getEquivalentExpressions(t))
       // case terms.App(fun, ts) =>
       //   Some(ast.FuncApp(fun.id.name, ts.flatMap(translate(_)))(NoPosition, NoInfo, typeOfSort(fun.resultSort), NoTrafos))
-      case _ => sys.error(s"Unable to translate ${t}")
+      case _ => sys.error(s"Unable to translate ${t} (${t.getClass.getName})")
     }
   }
 

@@ -145,13 +145,13 @@ class DefaultDomainsTranslator()
   def translateAxiom(ax: ast.DomainAxiom, toSort: ast.Type => Sort, builtin: Boolean = false): Term = {
     isBuiltin = builtin
     val res = translate(toSort)(ax.exp) match {
-      case terms.Quantification(q, vars, body, triggers, "", _, weight) =>
+      case q @ terms.Quantification(_, _, _, _, "", _, _, _, _) =>
         val qid = ax match {
           case axiom: NamedDomainAxiom => s"prog.${axiom.name}"
           case _ => ""
         }
 
-        terms.Quantification(q, vars, body, triggers, qid, weight)
+        q.copy(name = qid)
 
       case other => other
     }

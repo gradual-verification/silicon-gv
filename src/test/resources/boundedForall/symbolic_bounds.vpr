@@ -1,0 +1,5 @@
+method test_symbolic(x: Int, k: Int, n: Int)
+  requires ? && 0 <= k && k <= n && (forall j: Int in 0 to k :: x + j != 0)
+{
+  assert forall i: Int in 0 to n :: x + i != 0
+}
