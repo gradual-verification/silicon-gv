@@ -119,7 +119,7 @@ package object utils {
     case ss: SingletonMultiset => List(ss.p)
     case sw: SortWrapper => List(sw.t)
     case _: Distinct => Seq.empty // d.ts.toList
-    case q: Quantification => q.vars ++ List(q.body) ++ q.triggers.flatMap(_.p)
+    case q: Quantification => q.vars ++ List(q.body) ++ q.triggers.flatMap(_.p) ++ q.lower ++ q.upper
     case l: Let =>
       val (vs, ts) = l.bindings.toSeq.unzip
       vs ++ ts :+ l.body
@@ -148,8 +148,8 @@ package object utils {
     def recurse(term: Term): Term = term match {
       case _: Var | _: Function | _: Literal | _: MagicWandChunkTerm | _: Distinct => term
 
-      case Quantification(quantifier, variables, body, triggers, name, isGlobal, weight) =>
-        Quantification(quantifier, variables map go, go(body), triggers map goTriggers, name, isGlobal, weight)
+      case Quantification(quantifier, variables, body, triggers, name, isGlobal, weight, lower, upper) =>
+        Quantification(quantifier, variables map go, go(body), triggers map goTriggers, name, isGlobal, weight, lower map go, upper map go)
 
       case Plus(t0, t1) => Plus(go(t0), go(t1))
       case Minus(t0, t1) => Minus(go(t0), go(t1))

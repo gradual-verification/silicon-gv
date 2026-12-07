@@ -62,6 +62,9 @@ object TermDifference {
     case terms.SortWrapper(t, sort) => terms.SortWrapper(visitor(expansionPhase, excludedTerms, t), sort)
     case terms.App(_, _) if excludedTerms.contains("App") => expansionPhase(term)
     case terms.App(applicable, args) => terms.App(applicable, args.map(arg => visitor(expansionPhase, excludedTerms, arg)))
+    case q: terms.Quantification if excludedTerms.contains("Quantification") => expansionPhase(q)
+    case q: terms.Quantification => q
+    case _ => term
   }
 
   def eliminateImplications(symbolicValue: terms.Term): terms.Term = symbolicValue match {
@@ -115,7 +118,7 @@ object TermDifference {
   }
 
   def expandAnds(andTerm: terms.Term, orContents: Seq[terms.Term]): terms.Term = andTerm match {
-    case terms.And(ts) => terms.And(ts.map(term => pullAnds(terms.Or(term +: ts))))
+    case terms.And(ts) => terms.And(ts.map(term => pullAnds(terms.Or(term +: orContents))))
   }
 
   def eliminateNestedAnds(symbolicValue: terms.Term): terms.Term = symbolicValue match {
@@ -200,6 +203,84 @@ object TermDifference {
     println(eliminateNestedAnds(eliminateNestedAnds(pullAnds(pushNegations(eliminateImplications(moreComplexTermWithIgnoredTerms))))))
   }
 
+  private case class BoundedForallInterval(boundVar: terms.Var, lo: terms.Term, hi: terms.Term, body: terms.Term)
+
+  /** Extracts single-variable bounded Forall quantifiers from active path conditions.
+    *
+    * NOTE: This scans all terms in `solver.pcs.assumptions` (O(P)), which is potentially
+    * inefficient if path conditions grow large. If this becomes a bottleneck, maintain a
+    * scoped collection of active bounded Foralls directly in `LayeredPathConditionStack`.
+    */
+  private def extractActiveForalls(assumptions: Iterable[terms.Term]): Seq[BoundedForallInterval] = {
+    assumptions.toSeq.flatMap(_.topLevelConjuncts).collect {
+      case terms.Quantification(terms.Forall, Seq(v), body, _, _, _, _, Seq(lo), Seq(hi)) =>
+        BoundedForallInterval(v, lo, hi, body)
+    }
+  }
+
+  /** Inserts `candidate` into a provably sorted endpoint `chain` if it fits uniquely and is not already present. */
+  private def insertProvableEndpoint(solver: Decider, timeout: Int, chain: Seq[terms.Term], candidate: terms.Term): Seq[terms.Term] = {
+    if (chain.exists(ep => ep == candidate || solver.check(terms.Equals(ep, candidate), timeout))) {
+      return chain
+    }
+    chain.sliding(2).zipWithIndex.collectFirst {
+      case (Seq(left, right), idx)
+        if solver.check(terms.And(terms.AtMost(left, candidate), terms.AtMost(candidate, right)), timeout) =>
+        val (prefix, suffix) = chain.splitAt(idx + 1)
+        (prefix :+ candidate) ++ suffix
+    }.getOrElse(chain)
+  }
+
+  /** Simplifies a single-variable bounded Forall using a line sweep over provably intersecting active Foralls. */
+  private def simplifyBoundedForall(solver: Decider, q: terms.Quantification, timeout: Int): Seq[terms.Term] = {
+    val qVar = q.vars.head
+    val qLo = q.lower.head
+    val qHi = q.upper.head
+
+    if (solver.check(terms.AtLeast(qLo, qHi), timeout)) {
+      return Seq.empty
+    }
+
+    val activeForalls = extractActiveForalls(solver.pcs.assumptions)
+
+    val endpoints = activeForalls
+      .flatMap(af => Seq(af.lo, af.hi))
+      .foldLeft(Seq(qLo, qHi))((chain, ep) => insertProvableEndpoint(solver, timeout, chain, ep))
+
+    val vFresh = solver.fresh("td_q", terms.sorts.Int, None)
+    val instantiatedBody = q.body.replace(Seq(qVar), Seq(vFresh))
+
+    endpoints.sliding(2).flatMap {
+      case Seq(a, b) =>
+        if (a == b || solver.check(terms.AtLeast(a, b), timeout)) {
+          Seq.empty
+        } else {
+          val covering = activeForalls.filter { af =>
+            solver.check(terms.And(terms.AtMost(af.lo, a), terms.AtMost(b, af.hi)), timeout)
+          }
+
+          solver.pushScope()
+          val residualBody = try {
+            solver.assume(terms.And(terms.AtLeast(vFresh, a), terms.Less(vFresh, b)), None, None)
+            covering.foreach { af =>
+              solver.assume(af.body.replace(Seq(af.boundVar), Seq(vFresh)), None, None)
+            }
+            termDifference(solver, instantiatedBody, asserting = false)
+          } finally {
+            solver.popScope()
+          }
+
+          if (residualBody == terms.True) {
+            Seq.empty
+          } else {
+            val restoredBody = residualBody.replace(Seq(vFresh), Seq(qVar))
+            Seq(q.copy(body = restoredBody, lower = Seq(a), upper = Seq(b)))
+          }
+        }
+      case _ => Seq.empty
+    }.toSeq
+  }
+
   // we'll need to add profiling here; every time a conjunct is eliminated, we
   // should record (or take note of) it
   def termDifference(solver: Decider, symbolicValue: terms.Term, asserting: Boolean = false): terms.Term = {
@@ -211,18 +292,25 @@ object TermDifference {
 
     // we (hopefully) have a conjunct elimination site here
     reduceConjuncts(
-      expandConjuncts(symbolicValue).foldRight(Seq[terms.Term]())((term, terms) => {
-      if (solver.check(term, timeout)) {
-
-        if (asserting) {
-          profilingInfo.incrementEliminatedConjuncts
+      expandConjuncts(symbolicValue).foldRight(Seq[terms.Term]())((term, acc) => {
+        if (solver.check(term, timeout)) {
+          if (asserting) {
+            profilingInfo.incrementEliminatedConjuncts
+          }
+          acc
+        } else {
+          term match {
+            case q @ terms.Quantification(terms.Forall, Seq(_), _, _, _, _, _, Seq(_), Seq(_)) =>
+              val residual = simplifyBoundedForall(solver, q, timeout)
+              if (residual.isEmpty && asserting) {
+                profilingInfo.incrementEliminatedConjuncts
+              }
+              residual ++ acc
+            case _ =>
+              term +: acc
+          }
         }
-
-        terms
-      } else {
-        term +: terms
-      }
-    }))
+      }))
 
     // var symbolicValueConjuncts = expandConjuncts(symbolicValue)
     

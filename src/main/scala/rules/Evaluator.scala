@@ -918,14 +918,14 @@ object evaluator extends EvaluationRules {
     */
 
       case sourceQuant: ast.QuantifiedExp =>
-        val (eQuant, qantOp, eTriggers) = sourceQuant match {
+        val (eQuant, qantOp, eTriggers, eLower, eUpper) = sourceQuant match {
           case forall: ast.Forall =>
             /* It is expected that quantifiers have already been provided with triggers,
              * either explicitly or by using a trigger generator.
              */
-            (forall, Forall, forall.triggers)
+            (forall, Forall, forall.triggers, forall.lower, forall.upper)
           case exists: ast.Exists =>
-            (exists, Exists, exists.triggers)
+            (exists, Exists, exists.triggers, Seq.empty, Seq.empty)
           case _: ast.ForPerm => sys.error(s"Unexpected quantified expression $sourceQuant")
         }
         val quantWeight = sourceQuant.info.getUniqueInfo[WeightedQuantifier] match {
@@ -966,7 +966,12 @@ object evaluator extends EvaluationRules {
           }
         }
         val name = s"prog.$posString"
-        evalQuantified(s, qantOp, eQuant.variables, Nil, Seq(body), Some(eTriggers), name, pve, v){
+        val boundExps: Seq[ast.Exp] =
+          eQuant.variables.map(_.localVar).zip(eLower).map { case (lv, lo) => ast.GeCmp(lv, lo)() } ++
+          eQuant.variables.map(_.localVar).zip(eUpper).map { case (lv, hi) => ast.LtCmp(lv, hi)() }
+        evals(s, eLower, _ => pve, v)((s0, tLower, _, v0) =>
+          evals(s0, eUpper, _ => pve, v0)((s00, tUpper, _, v00) =>
+            evalQuantified(s00, qantOp, eQuant.variables, boundExps, Seq(body), Some(eTriggers), name, pve, v00){
           case (s1, tVars, eVars, _, _, Some((Seq(tBody), bodyNew, tTriggers, (tAuxGlobal, tAux), auxExps)), v1) =>
             val tAuxHeapIndep = tAux.flatMap(v.quantifierSupporter.makeTriggersHeapIndependent(_, v1.decider.fresh))
             val auxGlobalsExp = auxExps.map(_._1)
@@ -993,7 +998,7 @@ object evaluator extends EvaluationRules {
               v1.decider.assume(Quantification(Forall, tVars, FunctionPreconditionTransformer.transform(tBody, s1.program), tTriggers, name, quantWeight), debugExp)
             }
 
-            val tQuant = Quantification(qantOp, tVars, tBody, tTriggers, name, quantWeight)
+            val tQuant = Quantification(qantOp, tVars, tBody, tTriggers, name, false, quantWeight, tLower, tUpper)
             val eQuantNew = Option.when(withExp)(buildQuantExp(qantOp, eVars.get, bodyNew.get.head, Seq.empty))
             Q(s1, tQuant, eQuantNew, v1)
           case (s1, _, _, _, _, None, v1) =>
@@ -1003,7 +1008,7 @@ object evaluator extends EvaluationRules {
             } else {
               createFailure(pve.dueTo(InternalReason(sourceQuant, "Quantifier evaluation failed.")), v1, s1, "quantifier could be evaluated")
             }
-        }
+        }))
 /*
       case fapp @ ast.FuncApp(funcName, eArgs) =>
         val func = s.program.findFunction(funcName)
@@ -2279,14 +2284,14 @@ object evaluator extends EvaluationRules {
         }
 */
       case sourceQuant: ast.QuantifiedExp =>
-        val (eQuant, qantOp, eTriggers) = sourceQuant match {
+        val (eQuant, qantOp, eTriggers, eLower, eUpper) = sourceQuant match {
           case forall: ast.Forall =>
             /* It is expected that quantifiers have already been provided with triggers,
              * either explicitly or by using a trigger generator.
              */
-             (forall, Forall, forall.triggers)
+             (forall, Forall, forall.triggers, forall.lower, forall.upper)
           case exists: ast.Exists =>
-            (exists, Exists, exists.triggers)
+            (exists, Exists, exists.triggers, Seq.empty, Seq.empty)
           case _: ast.ForPerm => sys.error(s"Unexpected quantified expression $sourceQuant")
         }
         val quantWeight = sourceQuant.info.getUniqueInfo[WeightedQuantifier] match {
@@ -2328,7 +2333,12 @@ object evaluator extends EvaluationRules {
           }
         }
         val name = s"prog.$posString"
-        evalQuantified(s, qantOp, eQuant.variables, Nil, Seq(body), Some(eTriggers), name, pve, v){
+        val boundExps: Seq[ast.Exp] =
+          eQuant.variables.map(_.localVar).zip(eLower).map { case (lv, lo) => ast.GeCmp(lv, lo)() } ++
+          eQuant.variables.map(_.localVar).zip(eUpper).map { case (lv, hi) => ast.LtCmp(lv, hi)() }
+        evals(s, eLower, _ => pve, v)((s0, tLower, _, v0) =>
+          evals(s0, eUpper, _ => pve, v0)((s00, tUpper, _, v00) =>
+            evalQuantified(s00, qantOp, eQuant.variables, boundExps, Seq(body), Some(eTriggers), name, pve, v00){
           case (s1, tVars, eVars, _, _, Some((Seq(tBody), bodyNew, tTriggers, (tAuxGlobal, tAux), auxExps)), v1) =>
             val tAuxHeapIndep = tAux.flatMap(v.quantifierSupporter.makeTriggersHeapIndependent(_, v1.decider.fresh))
             val auxGlobalsExp = auxExps.map(_._1)
@@ -2355,7 +2365,7 @@ object evaluator extends EvaluationRules {
               v1.decider.assume(Quantification(Forall, tVars, FunctionPreconditionTransformer.transform(tBody, s1.program), tTriggers, name, quantWeight), debugExp)
             }
 
-            val tQuant = Quantification(qantOp, tVars, tBody, tTriggers, name, quantWeight)
+            val tQuant = Quantification(qantOp, tVars, tBody, tTriggers, name, false, quantWeight, tLower, tUpper)
             val eQuantNew = Option.when(withExp)(buildQuantExp(qantOp, eVars.get, bodyNew.get.head, Seq.empty))
             Q(s1, tQuant, eQuantNew, v1)
           case (s1, _, _, _, _, None, v1) =>
@@ -2365,7 +2375,7 @@ object evaluator extends EvaluationRules {
             } else {
               createFailure(pve.dueTo(InternalReason(sourceQuant, "Quantifier evaluation failed.")), v1, s1, "quantifier could be evaluated")
             }
-        }
+        }))
   /*
       case fapp @ ast.FuncApp(funcName, eArgs) =>
         val func = s.program.findFunction(funcName)

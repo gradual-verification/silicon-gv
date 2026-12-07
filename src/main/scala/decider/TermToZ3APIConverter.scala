@@ -255,9 +255,10 @@ class TermToZ3APIConverter
 
 
       /* Handle quantifiers that have at most one trigger set */
-      case Quantification(quant, vars, body, triggers, name, _, weight) => {
+      case q @ Quantification(quant, vars, _, triggers, name, _, weight, _, _) => {
+        val boundedBody = q.boundedBody
         if (vars.isEmpty) {
-          convertTerm(body)
+          convertTerm(boundedBody)
         } else{
           val qvarExprs = vars.map(v => convert(v)).toArray
           val nonEmptyTriggers = triggers.filter(_.p.nonEmpty)
@@ -270,9 +271,9 @@ class TermToZ3APIConverter
           } else null
           val weightValue = weight.getOrElse(1)
           if (quant == Forall) {
-            ctx.mkForall(qvarExprs, convertTerm(body), weightValue, patterns, null, ctx.mkSymbol(name), null)
+            ctx.mkForall(qvarExprs, convertTerm(boundedBody), weightValue, patterns, null, ctx.mkSymbol(name), null)
           } else {
-            ctx.mkExists(qvarExprs, convertTerm(body), weightValue, patterns, null, ctx.mkSymbol(name), null)
+            ctx.mkExists(qvarExprs, convertTerm(boundedBody), weightValue, patterns, null, ctx.mkSymbol(name), null)
           }
         }
       }

@@ -340,7 +340,7 @@ object magicWandSupporter extends SymbolicExecutionRules {
             freshSnapRoot,
             And(pcsWithFreshSnapRoot.map {
               // Remove forall quantifiers with the same quantified variable
-              case Quantification(Forall, v :: Nil, body: Term, _, _, _, _) if v == freshSnapRoot => body
+              case Quantification(Forall, v :: Nil, body: Term, _, _, _, _, _, _) if v == freshSnapRoot => body
               case p => p
             }),
             Trigger(MWSFLookup(wandSnapshot.mwsf, freshSnapRoot)),

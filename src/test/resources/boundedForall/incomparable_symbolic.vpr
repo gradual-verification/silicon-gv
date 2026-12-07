@@ -1,0 +1,5 @@
+method test_incomparable(x: Int, m: Int, n: Int)
+  requires ? && (forall j: Int in 0 to m :: x + j != 0)
+{
+  assert forall i: Int in 0 to n :: x + i != 0
+}

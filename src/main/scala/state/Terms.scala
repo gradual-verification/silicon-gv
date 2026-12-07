@@ -719,11 +719,28 @@ class Quantification private[terms] (val q: Quantifier, /* TODO: Rename */
                                      val triggers: Seq[Trigger],
                                      val name: String,
                                      val isGlobal: Boolean,
-                                     val weight: Option[Int])
+                                     val weight: Option[Int],
+                                     val lower: Seq[Term] = Seq(),
+                                     val upper: Seq[Term] = Seq())
     extends BooleanTerm
-       with ConditionalFlyweight[(Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int]), Quantification] {
+       with ConditionalFlyweight[(Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int], Seq[Term], Seq[Term]), Quantification] {
 
-  val equalityDefiningMembers = (q, vars, body, triggers, name, isGlobal, weight)
+  val equalityDefiningMembers = (q, vars, body, triggers, name, isGlobal, weight, lower, upper)
+
+  /** Body guarded by inclusive lower and exclusive upper bounds when present. */
+  def boundedBody: Term = {
+    if (lower.isEmpty && upper.isEmpty) {
+      body
+    } else {
+      val lowerBounds = vars.zip(lower).map { case (v, lo) => AtLeast(v, lo) }
+      val upperBounds = vars.zip(upper).map { case (v, hi) => Less(v, hi) }
+      val guard = And(lowerBounds ++ upperBounds)
+      q match {
+        case Forall => Implies(guard, body)
+        case Exists => And(guard, body)
+      }
+    }
+  }
 
   def copy(q: Quantifier = q,
            vars: Seq[Var] = vars,
@@ -731,9 +748,11 @@ class Quantification private[terms] (val q: Quantifier, /* TODO: Rename */
            triggers: Seq[Trigger] = triggers,
            name: String = name,
            isGlobal: Boolean = isGlobal,
-           weight: Option[Int] = weight) = {
+           weight: Option[Int] = weight,
+           lower: Seq[Term] = lower,
+           upper: Seq[Term] = upper) = {
 
-    Quantification(q, vars, body, triggers, name, isGlobal, weight)
+    Quantification(q, vars, body, triggers, name, isGlobal, weight, lower, upper)
   }
 
   def instantiate(terms: Seq[Term]): Term = {
@@ -754,7 +773,7 @@ class Quantification private[terms] (val q: Quantifier, /* TODO: Rename */
 }
 
 object Quantification
-    extends CondFlyweightTermFactory[(Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int]), Quantification] {
+    extends CondFlyweightTermFactory[(Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int], Seq[Term], Seq[Term]), Quantification] {
 
   private val qidCounter = new AtomicInteger()
 
@@ -799,7 +818,18 @@ object Quantification
             triggers: Seq[Trigger],
             name: String,
             isGlobal: Boolean,
-            weight: Option[Int])
+            weight: Option[Int]): Quantification =
+    apply(q, vars, tBody, triggers, name, isGlobal, weight, Seq.empty, Seq.empty)
+
+  def apply(q: Quantifier,
+            vars: Seq[Var],
+            tBody: Term,
+            triggers: Seq[Trigger],
+            name: String,
+            isGlobal: Boolean,
+            weight: Option[Int],
+            lower: Seq[Term],
+            upper: Seq[Term])
            : Quantification = {
 
     val rewrittenTriggers = if (Verifier.config.useOldAxiomatization()) triggers else triggers.flatMap(transformSeqTerms(_))
@@ -811,15 +841,15 @@ object Quantification
     /* TODO: If we optimise away a quantifier, we cannot, for example, access
      *       autoTrigger on the returned object.
      */
-    createIfNonExistent(q, vars, tBody, rewrittenTriggers, name, isGlobal, weight)
+    createIfNonExistent(q, vars, tBody, rewrittenTriggers, name, isGlobal, weight, lower, upper)
 //    tBody match {
 //    case True | False => tBody
 //    case _ => new Quantification(q, vars, tBody, triggers)
 //  }
   }
 
-  override def actualCreate(args: (Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int])): Quantification = {
-    new Quantification(args._1, args._2, args._3, args._4, args._5, args._6, args._7)
+  override def actualCreate(args: (Quantifier, Seq[Var], Term, Seq[Trigger], String, Boolean, Option[Int], Seq[Term], Seq[Term])): Quantification = {
+    new Quantification(args._1, args._2, args._3, args._4, args._5, args._6, args._7, args._8, args._9)
   }
 }
 

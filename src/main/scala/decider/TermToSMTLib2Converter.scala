@@ -120,8 +120,8 @@ class TermToSMTLib2Converter
 
 
     /* Handle quantifiers that have at most one trigger set */
-    case Quantification(quant, vars, body, triggers, name, _, weight) =>
-      val docBody = render(body)
+    case q @ Quantification(quant, vars, _, triggers, name, _, weight, _, _) =>
+      val docBody = render(q.boundedBody)
 
       if (vars.nonEmpty) {
         val docVars = ssep((vars map (v => parens(text(render(v.id)) <+> render(v.sort)))).to(collection.immutable.Seq), space)
