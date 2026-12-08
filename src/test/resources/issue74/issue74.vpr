@@ -1,0 +1,4 @@
+method method_param_in_boy(y:Int)
+requires forall x: Int in 1 to y :: x< y ==> x*y>0
+ensures forall x: Int in 1 to y:: x<y ==> x*y>=0
+{}
