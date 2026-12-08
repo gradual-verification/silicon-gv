@@ -117,23 +117,6 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case (Some(e1), Some(e2), Some(e3)) => Some(ast.CondExp(e1, e2, e3)())
           case _                              => None
         }
-//<<<<<<< HEAD
-      case v @ terms.Var(name, sort, b0) =>
-        boundVars.get(v) match {
-          case some @ Some(_) => some
-          case None =>
-            sort match {
-              case terms.sorts.Snap => {
-                println(
-                  "WARNING: We encountered a snapshot variable, but this should not"
-                    + "happen! Returning None"
-                )
-                None
-              }
-              case _ => selectShortestField(variableResolver(terms.Var(name, sort, b0)))
-            }
-        }
-//=======
       case terms.ArrayAt(t0, t1) =>
         (translate(t0), translate(t1)) match {
           case (Some(e1), Some(e2)) => Some(ast.ArrayIndex(e1, e2)())
@@ -149,20 +132,21 @@ final class Translator(s: State, pcs: RecordedPathConditions) {
           case Some(e0) => Some(ast.FieldAccess(e0, ast.Field(field, sortToType(t.sort))())())
           case _ => None
         }
-/*      case terms.Var(name, sort, b0) =>
-        sort match {
-          case terms.sorts.Snap => {
-            println(
-              "WARNING: We encountered a snapshot variable, but this should not"
-                + "happen! Returning None"
-            )
-            None
-          }
-          case _ => {
-            selectShortestField(variableResolver(terms.Var(name, sort, b0)))
-          }
->>>>>>> array-impl
-        }*/
+      case v @ terms.Var(name, sort, b0) =>
+        boundVars.get(v) match {
+          case some @ Some(_) => some
+          case None =>
+            sort match {
+              case terms.sorts.Snap => {
+                println(
+                  "WARNING: We encountered a snapshot variable, but this should not"
+                    + "happen! Returning None"
+                )
+                None
+              }
+              case _ => selectShortestField(variableResolver(terms.Var(name, sort, b0)))
+            }
+        }
       case terms.SortWrapper(t, sort) => 
         Some(variableResolver(terms.SortWrapper(t, sort))(0))
       // how do we deal with snapshots? we need not {
