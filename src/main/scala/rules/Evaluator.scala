@@ -3220,8 +3220,8 @@ object evaluator extends EvaluationRules {
     val tVars: Seq[Var] = varPairs map (_._1)
     val gVars = Store(localVars zip varPairs)
     val oldStoreGvars: Option[Store] = s.oldStore match {
-      case Some(s) => Some(s + gVars)
-      case None => Some(gVars)
+      case Some(oldS) => Some(oldS + gVars)
+      case None => None
     }
     val s1 = s.copy(g = s.g + gVars,
                     oldStore = oldStoreGvars,
