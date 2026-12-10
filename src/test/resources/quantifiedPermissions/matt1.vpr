@@ -1,0 +1,8 @@
+field f: Int
+method test1(xs: Array[Ref])
+  requires forall i1: Int in 0 to |xs| :: (forall i2: Int in 0 to |xs| :: i1 != i2 ==> xs[i1] != xs[i2])
+  requires forall i: Int in 0 to |xs| :: true ==> acc(xs[i].f)
+  ensures forall i: Int in 0 to |xs| :: true ==> acc(xs[i].f)
+{
+  xs[0].f := 0
+}
